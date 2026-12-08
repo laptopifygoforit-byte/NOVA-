@@ -2946,14 +2946,12 @@ window.addEventListener('storage',syncFrozenRecovery);
     if(!fresh.length)return;
     fresh.forEach(w=>w.customerApprovalNoticeShown=true);
     const total=fresh.reduce((sum,w)=>sum+Number(w.net||0),0);
-    if(typeof saveAccount==='function'&&typeof currentAccount==='function'){
-      const a=currentAccount();
-      if(a){a.withdrawals=withdrawals;saveAccount(a);}
-    }
-    const customerName=String(a?.fullName||currentUser()?.fullName||a?.username||currentUser()?.username||'Customer').trim();
+    const a=typeof currentAccount==='function'?currentAccount():null;
+    const username=String(a?.username||currentUser()?.username||'Customer').trim();
+    if(typeof saveAccount==='function'&&a){a.withdrawals=withdrawals;saveAccount(a);}
     alert(fresh.length===1
-      ?`🎉 Congratulations, ${customerName}! Your withdrawal was successful and has been approved.\n\nCustomer: ${customerName}\nPackage: ${fresh[0].packageName||'NOVA+'}\nRequest type: ${fresh[0].type||'Withdrawal'}\nRequested amount: $${Number(fresh[0].requested||0).toFixed(2)}\nDeduction: $${Number(fresh[0].deduction||0).toFixed(2)}\nApproved payout amount: $${Number(fresh[0].net||0).toFixed(2)}\nApproval date: ${new Date(fresh[0].reviewedAt).toLocaleString()}`
-      :`🎉 Congratulations, ${customerName}! ${fresh.length} withdrawal requests have been approved successfully. Total approved payout amount: $${total.toFixed(2)}.`);
+      ?`🎉 Congratulations, ${username}! Your withdrawal was successful and has been approved.\n\nPackage: ${fresh[0].packageName||'NOVA+'}\nRequest type: ${fresh[0].type||'Withdrawal'}\nRequested amount: $${Number(fresh[0].requested||0).toFixed(2)}\nDeduction: $${Number(fresh[0].deduction||0).toFixed(2)}\nApproved payout amount: $${Number(fresh[0].net||0).toFixed(2)}\nApproval date: ${new Date(fresh[0].reviewedAt).toLocaleString()}`
+      :`🎉 Congratulations, ${username}! ${fresh.length} withdrawal requests have been approved successfully. Total approved payout amount: $${total.toFixed(2)}.`);
   }
   window.NOVA_SYNC_WITHDRAWALS=syncSharedWithdrawalStatuses;
   setInterval(()=>{syncSharedWithdrawalStatuses(false);},5000);
