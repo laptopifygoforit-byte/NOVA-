@@ -168,12 +168,43 @@ const ADMIN_EMAIL='laptopifygoforit@gmail.com';
 const USER_KEY='novaPlusUsersV2';
 const CONFIG_KEY='novaPlusAdminConfigV2';
 const ADMIN_SESSION='novaPlusStandaloneAdminSessionV1';
-const PLANS={1:{name:'NOVA+ Basic',amount:50,reward:25},2:{name:'NOVA+ Plus',amount:100,reward:50},3:{name:'NOVA+ Pro',amount:200,reward:100},4:{name:'NOVA+ Premium',amount:300,reward:150},5:{name:'NOVA+ Gold',amount:500,reward:250}};
+const CYCLE_REWARD_RATE=0.45;const planReward45=amount=>Number((Number(amount)*CYCLE_REWARD_RATE).toFixed(2));const PLANS={1:{name:'NOVA+ Basic',amount:50,reward:planReward45(50)},2:{name:'NOVA+ Plus',amount:100,reward:planReward45(100)},3:{name:'NOVA+ Pro',amount:200,reward:planReward45(200)},4:{name:'NOVA+ Premium',amount:300,reward:planReward45(300)},5:{name:'NOVA+ Gold',amount:500,reward:planReward45(500)},6:{name:'NOVA+ Platinum',amount:700,reward:planReward45(700)},7:{name:'NOVA+ Diamond',amount:1000,reward:planReward45(1000)}};
 const $=id=>document.getElementById(id);
 const read=(k,d)=>{try{const v=localStorage.getItem(k);return v==null?d:JSON.parse(v)}catch(e){return d}};
 const write=(k,v)=>localStorage.setItem(k,JSON.stringify(v));
 const users=()=>read(USER_KEY,[]);
 const saveUsers=v=>write(USER_KEY,v);
+let dbWithdrawalUsers=[];
+let dbWithdrawalUsersLoaded=false;
+let dbWithdrawalUsersLoadedAt=0;
+let dbWithdrawalUsersLoading=null;
+async function loadSharedWithdrawalRecords(force=false){
+ if(dbWithdrawalUsersLoaded&&!force&&Date.now()-dbWithdrawalUsersLoadedAt<5000)return dbWithdrawalUsers;
+ if(dbWithdrawalUsersLoading)return dbWithdrawalUsersLoading;
+ dbWithdrawalUsersLoading=(async()=>{
+  try{
+   if(!supabaseClient)return dbWithdrawalUsers;
+   const {data,error}=await supabaseClient.from('nova_customer_records').select('customer_id,username,email,full_name,payload').limit(3000);
+   if(error)throw error;
+   dbWithdrawalUsers=(data||[]).map(row=>{
+    const payload=row.payload&&typeof row.payload==='object'?row.payload:{};
+    const username=row.username||payload.username||row.email||row.customer_id;
+    const account=Object.assign({},payload,{customerId:row.customer_id,username,email:row.email||payload.email||'',fullName:row.full_name||payload.fullName||''});
+    return {username,email:row.email||payload.email||'',fullName:row.full_name||payload.fullName||'',account,_sharedRecord:true};
+   });
+   dbWithdrawalUsersLoaded=true;dbWithdrawalUsersLoadedAt=Date.now();
+   return dbWithdrawalUsers;
+  }catch(err){console.warn('NOVA shared withdrawal queue:',err?.message||err);return dbWithdrawalUsers;}
+  finally{dbWithdrawalUsersLoading=null;}
+ })();
+ return dbWithdrawalUsersLoading;
+}
+function adminCustomerUsers(){
+ const map=new Map();
+ for(const u of users())map.set(String(accountOf(u).customerId||u.username||''),u);
+ for(const u of dbWithdrawalUsers)map.set(String(accountOf(u).customerId||u.username||''),u);
+ return Array.from(map.values());
+}
 const defaultConfig=()=>({access:{tasks:true,reserve:true,stake:true,assets:true,payout:true},packageAccess:{},customerAccess:{},minWithdrawal:1,emailRegistrationLimit:true});
 function cfg(){return Object.assign(defaultConfig(),read(CONFIG_KEY,{}),{access:Object.assign(defaultConfig().access,read(CONFIG_KEY,{}).access||{})})}
 function saveCfg(c){write(CONFIG_KEY,c)}
@@ -220,9 +251,9 @@ function mergedPendingPayments(){
  }
  return out;
 }
-function pendingWithdrawalItems(){return users().flatMap(u=>(accountOf(u).withdrawals||[]).filter(r=>r.status==='pending').map(r=>({u,r})))}
+function pendingWithdrawalItems(){return adminCustomerUsers().flatMap(u=>(accountOf(u).withdrawals||[]).filter(r=>String(r.status||'').toLowerCase()==='pending').map(r=>({u,r})))}
 function supportItems(){return [];} // Support is loaded from the shared Supabase customer records below.
-function saveUserAccount(u,a){u.account=a;const list=users();const i=list.findIndex(x=>x.username===u.username);if(i>=0){list[i]=u;saveUsers(list)}}
+function saveUserAccount(u,a){u.account=a;const list=users();const i=list.findIndex(x=>String(x.username||'')===String(u.username||''));if(i>=0){list[i]=u;saveUsers(list)}const shared=dbWithdrawalUsers.find(x=>String(accountOf(x).customerId||'')===String(a.customerId||''));if(shared)shared.account=a;}
 async function verifyPayment(username,id,approve,dbRequestId){
  const list=users(),u=username?list.find(x=>String(x.username||'')===String(username)):null;
  const a=u?accountOf(u):null;
@@ -255,7 +286,7 @@ async function persistAccountStateToShared(u,a){
  if(error)throw error;return true;
 }
 function decideWithdrawal(username,id,approve,selectedRate){
- const u=users().find(x=>String(x.username||'')===String(username||''));
+ const u=adminCustomerUsers().find(x=>String(x.username||'')===String(username||''));
  if(!u){alert('Customer account could not be found.');return false;}
  const a=accountOf(u),withdrawals=Array.isArray(a.withdrawals)?a.withdrawals:[];
  const r=withdrawals.find(x=>String(x.id||'')===String(id||''));
@@ -266,7 +297,7 @@ function decideWithdrawal(username,id,approve,selectedRate){
    if(Number(r.payoutSchemaVersion||0)>=2){
      const requestedLeadership=Math.max(0,Number(r.referralAmountRequested??r.fromReferral??0));
      const requestedJoinBonus=Math.max(0,Number(r.joinReferralBonusAmountRequested??r.fromJoinReferralBonus??0));
-     const eligibleAtApproval=Math.max(0,Number(a.joinEligiblePaidDirectReferrals??r.joinReferralBonusEligibleCount??0));
+     const eligibleAtApproval=Math.max(0,Number(r.joinReferralBonusEligibleCount??a.joinEligiblePaidDirectReferrals??0));
      if(requestedJoinBonus>0&&eligibleAtApproval<5){alert(`Join Referral Bonus cannot be approved: five Active Paid Direct Referrals are required. Current recorded count: ${eligibleAtApproval}/5.`);return false;}
      if(requestedLeadership>Number(a.referralBalance||0)+0.000001){alert('Approval paused: the current Leadership / normal referral balance is lower than the amount requested. Refresh the customer record before approving.');return false;}
      if(requestedJoinBonus>Number(a.joinReferralBonusBalance||0)+0.000001){alert('Approval paused: the current Join Referral Bonus balance is lower than the amount requested. Refresh the customer record before approving.');return false;}
@@ -305,7 +336,7 @@ function decideWithdrawal(username,id,approve,selectedRate){
  }else if(r.continuePackage){
    const plan=PLANS[Number(r.planId)]||{};
    const old=(a.plans?.[r.planId]?.cycles||[]).find(x=>String(x.id)===String(r.cycleId))||c;
-   if(!old||old.status!=='completed'||Number(old.completedDays||0)<45||Number(old.packageBalance||0)<Number(plan.amount||0)){
+   if(!old||!['completed','active'].includes(String(old.status||'').toLowerCase())||Number(old.completedDays||0)<45||Number(old.packageBalance||0)<Number(plan.amount||0)){
      r.status='pending';r.paymentStatus='pending_admin_review';alert('Continuation cannot be approved: the completed cycle or required principal balance could not be verified.');return false;
    }
    settleRequestedReferral();
@@ -313,7 +344,7 @@ function decideWithdrawal(username,id,approve,selectedRate){
    old.status='closed';old.closedAt=now;
    const allCycles=[...(Array.isArray(a.cycles)?a.cycles:[]),...Object.values(a.plans||{}).flatMap(x=>Array.isArray(x?.cycles)?x.cycles:[])];
    allCycles.filter(x=>String(x.id||'')===String(old.id||'')).forEach(x=>{x.status='closed';x.closedAt=now;});
-   const next={id:'CYCLE-'+Date.now(),planId:Number(r.planId),deposit:Number(plan.amount||old.packageBalance),packageBalance:Number(old.packageBalance||plan.amount||0),earnedReward:0,completedDays:0,lastTaskAt:null,startAt:now,endAt:null,status:'active',continuedFromCycleId:old.id,continuationApprovedAt:now,withdrawals:[]};
+   const next={id:'CYCLE-'+Date.now(),planId:Number(r.planId),deposit:Number(plan.amount||old.packageBalance),packageBalance:Number(plan.amount||old.packageBalance||0),earnedReward:0,completedDays:0,lastTaskAt:null,startAt:now,endAt:null,status:'active',continuedFromCycleId:old.id,continuationApprovedAt:now,withdrawals:[]};
    if(!rec.cycles.some(x=>String(x.id)===String(next.id)))rec.cycles.push(next);
    if(Array.isArray(a.cycles)){a.cycles=a.cycles.filter(x=>String(x.id||'')!==String(next.id));a.cycles.push(Object.assign({},next));}
    rec.uses=Math.min(2,Math.max(Number(rec.uses||1)+1,rec.cycles.filter(x=>['active','completed','closed'].includes(x.status)).length));rec.pendingRepeat=false;a.activePlanId=Number(r.planId);
@@ -459,7 +490,7 @@ function renderPayments(){
 }
 function renderWithdrawals(){
  const arr=pendingWithdrawalItems();
- $('withdrawals').innerHTML=arr.length?arr.map(({u,r})=>{const a=accountOf(u);const wallet=r.wallet||a.registeredWallet?.address||'';const gross=Number(r.requested||0);const initialRate=Number(r.rate||0);return `<div class="req">${(a.isTestAccount||r.isTestAccount||r.testWithdrawal)?'<div style="font-weight:800;color:#b7791f;margin-bottom:8px">TEST ACCOUNT — TEST WITHDRAWAL (NO REAL PAYOUT)</div>':''}<b>${esc(a.fullName||u.fullName||r.fullName||'Customer')}</b> <span class="pill">${esc(a.customerId||r.customerId||'')}</span><div class="meta">Email: ${esc(a.email||u.email||'—')}<br>Mobile: ${esc(a.mobile||u.mobile||'—')}<br>Package: ${esc(r.packageName||PLANS[r.planId]?.name||r.planId||'—')}<br>Original package amount: ${money(r.packageAmount||PLANS[r.planId]?.amount||0)}<br>Principal / package balance before request: ${money(r.packageBalanceAtRequest??r.fromPackage??0)}<br>Earned reward: ${money(r.rewardAtRequest??r.fromReward??0)}<br>Team Leadership Reward selected (normal Assets): ${money(r.referralAmountRequested??r.fromReferral??0)}<br>Normal payout total (earned reward + Leadership): ${money(r.normalAmountRequested??(Number(r.rewardAtRequest??r.fromReward??0)+Number(r.referralAmountRequested??r.fromReferral??0)))}<br>Leadership balance at request: ${money(r.referralBalanceAtRequest??0)}<br>Principal retained for next cycle: ${money(r.principalRetainedAtRequest??(r.continuePackage?r.packageBalanceAtRequest:0))}<br>Principal included in Full Withdrawal: ${money(r.principalRequestedAtRequest??(!r.continuePackage&&String(r.type||'').toLowerCase()==='full'?(r.packageBalanceAtRequest??r.fromPackage??0):0))}<br>Join Referral Bonus selected: ${money(r.joinReferralBonusAmountRequested??r.fromJoinReferralBonus??0)}<br>Join Bonus balance at request: ${money(r.joinReferralBonusBalanceAtRequest??0)}<br>Active Paid Direct Referrals at request: ${esc(r.joinReferralBonusEligibleCount??'—')} / 5<br>Total requested (gross): <b>${money(gross)}</b><br>Network: ${esc(r.network||a.registeredWallet?.network||'—')}<br>Wallet: <span id="w-${esc(r.id)}">${esc(wallet)}</span> <button class="btn small copy" data-copy="${esc(wallet)}">Copy Address</button><br>Cycle day: ${esc(r.day??'—')} | Request type: ${esc(r.continuePackage?'Reward payout + continue next 45-day cycle':(String(r.type||'withdrawal')==='full'?'Full-balance withdrawal':(r.type||'withdrawal')))}<br><span class="meta">Select a deduction rate; the net amount updates before approval.</span></div><div style="margin:10px 0"><label for="tax-${esc(r.id)}">Deduction rate</label><select id="tax-${esc(r.id)}" data-tax-rate="${esc(r.id)}"><option value="0.02" ${initialRate===0.02?'selected':''}>2%</option><option value="0.03" ${initialRate===0.03?'selected':''}>3%</option><option value="0.05" ${initialRate===0.05?'selected':''}>5%</option><option value="0.07" ${initialRate===0.07?'selected':''}>7%</option><option value="0.10" ${initialRate===0.10?'selected':''}>10%</option></select><div class="meta" id="tax-preview-${esc(r.id)}">Deduction: ${money(gross*initialRate)} | Net to send: ${money(gross-gross*initialRate)}</div></div><div class="actions"><button class="btn green small" data-wd="${esc(u.username)}|${esc(r.id)}|1">Approve selected rate</button><button class="btn red small" data-wd="${esc(u.username)}|${esc(r.id)}|0">Reject</button></div><div class="meta">Approval records the selected net amount; the actual wallet transfer must be completed manually, then recorded as paid in your payment process.</div></div>`}).join(''):'<div class="muted">No pending withdrawals.</div>';
+ $('withdrawals').innerHTML=arr.length?arr.map(({u,r})=>{const a=accountOf(u);const wallet=r.wallet||a.registeredWallet?.address||'';const gross=Number(r.requested||0);const initialRate=Number(r.rate||0);return `<div class="req">${(a.isTestAccount||r.isTestAccount||r.testWithdrawal)?'<div style="font-weight:800;color:#b7791f;margin-bottom:8px">TEST ACCOUNT — TEST WITHDRAWAL (NO REAL PAYOUT)</div>':''}<b>${esc(a.fullName||u.fullName||r.fullName||'Customer')}</b> <span class="pill">${esc(a.customerId||r.customerId||'')}</span><div class="meta">Email: ${esc(a.email||u.email||'—')}<br>Mobile: ${esc(a.mobile||u.mobile||'—')}<br>Package: ${esc(r.packageName||PLANS[r.planId]?.name||r.planId||'—')}<br>Original package amount: ${money(r.packageAmount||PLANS[r.planId]?.amount||0)}<br>Principal / package balance before request: ${money(r.packageBalanceAtRequest??r.fromPackage??0)}<br>Earned reward: ${money(r.rewardAtRequest??r.fromReward??0)}<br>Team Leadership Reward selected (normal Assets): ${money(r.referralAmountRequested??r.fromReferral??0)}<br>Normal payout total (earned reward + Leadership): ${money(r.normalAmountRequested??(Number(r.rewardAtRequest??r.fromReward??0)+Number(r.referralAmountRequested??r.fromReferral??0)))}<br>Leadership balance at request: ${money(r.referralBalanceAtRequest??0)}<br>Principal retained for next cycle: ${money(r.principalRetainedAtRequest??(r.continuePackage?r.packageBalanceAtRequest:0))}<br>Extra principal released with Continue: ${money(r.principalSurplusAtRequest??(r.continuePackage?r.fromPackage:0))}<br>Principal included in Full Withdrawal: ${money(r.principalRequestedAtRequest??(!r.continuePackage&&String(r.type||'').toLowerCase()==='full'?(r.packageBalanceAtRequest??r.fromPackage??0):0))}<br>Join Referral Bonus selected: ${money(r.joinReferralBonusAmountRequested??r.fromJoinReferralBonus??0)}<br>Join Bonus balance at request: ${money(r.joinReferralBonusBalanceAtRequest??0)}<br>Active Paid Direct Referrals at request: ${esc(r.joinReferralBonusEligibleCount??'—')} / 5<br>Total requested (gross): <b>${money(gross)}</b><br>Network: ${esc(r.network||a.registeredWallet?.network||'—')}<br>Wallet: <span id="w-${esc(r.id)}">${esc(wallet)}</span> <button class="btn small copy" data-copy="${esc(wallet)}">Copy Address</button><br>Cycle day: ${esc(r.day??'—')} | Request type: ${esc(r.continuePackage?'Reward payout + continue next 45-day cycle':(String(r.type||'withdrawal')==='full'?'Full-balance withdrawal':(r.type||'withdrawal')))}<br><span class="meta">Select a deduction rate; the net amount updates before approval.</span></div><div style="margin:10px 0"><label for="tax-${esc(r.id)}">Deduction rate</label><select id="tax-${esc(r.id)}" data-tax-rate="${esc(r.id)}"><option value="0.02" ${initialRate===0.02?'selected':''}>2%</option><option value="0.03" ${initialRate===0.03?'selected':''}>3%</option><option value="0.05" ${initialRate===0.05?'selected':''}>5%</option><option value="0.07" ${initialRate===0.07?'selected':''}>7%</option><option value="0.10" ${initialRate===0.10?'selected':''}>10%</option></select><div class="meta" id="tax-preview-${esc(r.id)}">Deduction: ${money(gross*initialRate)} | Net to send: ${money(gross-gross*initialRate)}</div></div><div class="actions"><button class="btn green small" data-wd="${esc(u.username)}|${esc(r.id)}|1">Approve selected rate</button><button class="btn red small" data-wd="${esc(u.username)}|${esc(r.id)}|0">Reject</button></div><div class="meta">Approval records the selected net amount; the actual wallet transfer must be completed manually, then recorded as paid in your payment process.</div></div>`}).join(''):'<div class="muted">No pending withdrawals.</div>';
  document.querySelectorAll('[data-tax-rate]').forEach(sel=>{const id=sel.dataset.taxRate;const update=()=>{const r=arr.map(x=>x.r).find(x=>String(x.id)===String(id));const gross=Number(r?.requested||0),rate=Number(sel.value||0),ded=Math.round(gross*rate*100)/100,net=Math.round((gross-ded)*100)/100;const box=document.getElementById('tax-preview-'+id);if(box)box.textContent=`Gross request: ${money(gross)} | Deduction (${Math.round(rate*100)}%): ${money(ded)} | Net to send: ${money(net)}`};sel.addEventListener('change',update);update()});
  document.querySelectorAll('[data-wd]').forEach(b=>{b.onclick=(e)=>{e.preventDefault();e.stopPropagation();const parts=(b.getAttribute('data-wd')||'').split('|');const username=parts[0]||'',id=parts[1]||'',approve=parts[2]==='1';const rateEl=document.querySelector(`[data-tax-rate="${CSS.escape(id)}"]`);const rate=Number(rateEl?.value||0);if(approve){const r=arr.map(x=>x.r).find(x=>String(x.id)===String(id));const gross=Number(r?.requested||0),ded=Math.round(gross*rate*100)/100,net=Math.round((gross-ded)*100)/100;if(!confirm(`Approve this withdrawal?
 Gross: ${money(gross)}
@@ -529,13 +560,13 @@ function renderTestAccounts(){
  box.querySelectorAll('[data-test-remove]').forEach(b=>b.onclick=()=>setTestAccount(b.dataset.testRemove,false));
 }
 async function setTestAccount(username,flag){
- const u=users().find(x=>String(x.username||'')===String(username||''));if(!u)return;
+ const u=adminCustomerUsers().find(x=>String(x.username||'')===String(username||''));if(!u)return;
  const a=accountOf(u);a.isTestAccount=!!flag;a.testAccountMarkedAt=flag?new Date().toISOString():null;saveUserAccount(u,a);render();renderTestAccounts();if(selectedCustomerId===(a.customerId||''))openCustomer(selectedCustomerId);
  try{await persistTestAccountToShared(u,a);alert(flag?'Test Account flag saved to the shared customer record.':'Test Account flag removed from the shared customer record.');}
  catch(e){alert('The change was saved only in this browser, not confirmed in Supabase. '+(e?.message||String(e))+' Check admin permissions for nova_customer_records.');}
 }
 function completeTestCycle(username){
- const u=users().find(x=>String(x.username||'')===String(username||''));if(!u)return;const a=accountOf(u);
+ const u=adminCustomerUsers().find(x=>String(x.username||'')===String(username||''));if(!u)return;const a=accountOf(u);
  if(!a.isTestAccount){alert('This account is not marked as a test account.');return;}
  const c=activeCycle(a);if(!c){alert('No active cycle was found for this test account.');return;}
  if(!confirm('Complete the 45-day cycle for this TEST ACCOUNT only? The current date and the configured full-cycle reward will be saved to the shared customer record.'))return;
@@ -562,7 +593,7 @@ function renderReferralOverview(){
  $('referralTotalBalance').textContent=money(total);
  $('referralOverviewBody').innerHTML=rows.length?rows.map(({u,a})=>`<tr><td>${esc(a.fullName||u.fullName||u.username||'Customer')}<br><span class="muted">${esc(u.username||'')}</span></td><td>${esc(a.referralId||'Not assigned')}</td><td>${esc(a.referredByReferralId||'—')}</td><td>${money(a.referralBalance||0)}</td><td>${money(a.joinReferralBonusBalance||0)}</td></tr>`).join(''):'<tr><td colspan="5" class="muted">No customer records are loaded.</td></tr>';
 }
-async function render(){renderStats();renderGlobal();renderCustomers();renderReferralOverview();renderPayments();renderWithdrawals();renderSupport();renderNotifications();renderTestAccounts();if(!dbPendingPaymentsLoaded){await loadDbPendingPayments();const arr=mergedPendingPayments();$('payments').innerHTML=arr.length?arr.map(({u,r,db})=>{const a=u?accountOf(u):{},row=db||{};const customerId=a.customerId||r.customerId||row.customer_id||'—';const fullName=a.fullName||u?.fullName||'Database Customer';const email=a.email||u?.email||'—';const mobile=a.mobile||u?.mobile||'—';const planId=Number(r.planId||row.plan_id||0);const plan=PLANS[planId];const amount=Number(r.submittedAmount??r.amount??row.amount??0);const required=Number(r.requiredAmount??plan?.amount??row.amount??0);const network=r.network||row.network||'—';const tx=r.transactionId||r.tx||row.transaction_reference||'—';const requestId=r.dbRequestId||row.id||'';return `<div class="req"><b>${esc(fullName)}</b> <span class="pill">${esc(customerId)}</span><div class="meta">Email: ${esc(email)}<br>Mobile: ${esc(mobile)}<br>Plan: ${esc(plan?.name||planId||'Unknown')}<br>Amount: ${money(amount)} / Required: ${money(required)}<br>Network: ${esc(network)}<br>Transaction ID: ${esc(tx)}<br>Source: <b>${db?'Supabase Database':'Local Device'}</b></div><div class="actions"><button class="btn green small" data-pay="${esc(u?.username||'')}|${esc(r.id||'')}|1|${esc(requestId)}">Verify</button><button class="btn red small" data-pay="${esc(u?.username||'')}|${esc(r.id||'')}|0|${esc(requestId)}">Reject</button></div></div>`}).join(''):'<div class="muted">No pending payments.</div>';document.querySelectorAll('[data-pay]').forEach(b=>{const parts=b.dataset.pay.split('|');b.onclick=()=>verifyPayment(parts[0],parts[1],parts[2]==='1',parts[3]||'')})}}
+async function render(){renderStats();renderGlobal();renderCustomers();renderReferralOverview();renderPayments();await loadSharedWithdrawalRecords();renderWithdrawals();renderSupport();renderNotifications();renderTestAccounts();if(!dbPendingPaymentsLoaded){await loadDbPendingPayments();const arr=mergedPendingPayments();$('payments').innerHTML=arr.length?arr.map(({u,r,db})=>{const a=u?accountOf(u):{},row=db||{};const customerId=a.customerId||r.customerId||row.customer_id||'—';const fullName=a.fullName||u?.fullName||'Database Customer';const email=a.email||u?.email||'—';const mobile=a.mobile||u?.mobile||'—';const planId=Number(r.planId||row.plan_id||0);const plan=PLANS[planId];const amount=Number(r.submittedAmount??r.amount??row.amount??0);const required=Number(r.requiredAmount??plan?.amount??row.amount??0);const network=r.network||row.network||'—';const tx=r.transactionId||r.tx||row.transaction_reference||'—';const requestId=r.dbRequestId||row.id||'';return `<div class="req"><b>${esc(fullName)}</b> <span class="pill">${esc(customerId)}</span><div class="meta">Email: ${esc(email)}<br>Mobile: ${esc(mobile)}<br>Plan: ${esc(plan?.name||planId||'Unknown')}<br>Amount: ${money(amount)} / Required: ${money(required)}<br>Network: ${esc(network)}<br>Transaction ID: ${esc(tx)}<br>Source: <b>${db?'Supabase Database':'Local Device'}</b></div><div class="actions"><button class="btn green small" data-pay="${esc(u?.username||'')}|${esc(r.id||'')}|1|${esc(requestId)}">Verify</button><button class="btn red small" data-pay="${esc(u?.username||'')}|${esc(r.id||'')}|0|${esc(requestId)}">Reject</button></div></div>`}).join(''):'<div class="muted">No pending payments.</div>';document.querySelectorAll('[data-pay]').forEach(b=>{const parts=b.dataset.pay.split('|');b.onclick=()=>verifyPayment(parts[0],parts[1],parts[2]==='1',parts[3]||'')})}}
 async function enterAdminFromSession(user){
   if(!user || String(user.email||'').toLowerCase()!==ADMIN_EMAIL)return false;
   const {data:adminRow,error:adminError}=await supabaseClient.from('admin_users').select('user_id').eq('user_id',user.id).maybeSingle();
