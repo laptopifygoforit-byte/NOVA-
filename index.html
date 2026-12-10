@@ -2952,9 +2952,11 @@ window.addEventListener('storage',syncFrozenRecovery);
       const a=currentAccount();
       if(a){a.withdrawals=withdrawals;saveAccount(a);}
     }
+    const customer=currentAccount();
+    const customerName=String(customer?.username||currentUser()?.user_metadata?.username||customer?.fullName||currentUser()?.fullName||'Customer').trim();
     alert(fresh.length===1
-      ?`🎉 Congratulations! Your withdrawal was successful and has been approved.\n\nPackage: ${fresh[0].packageName||'NOVA+'}\nRequest type: ${fresh[0].type||'Withdrawal'}\nRequested amount: $${Number(fresh[0].requested||0).toFixed(2)}\nDeduction: $${Number(fresh[0].deduction||0).toFixed(2)}\nApproved payout amount: $${Number(fresh[0].net||0).toFixed(2)}\nApproval date: ${new Date(fresh[0].reviewedAt).toLocaleString()}`
-      :`🎉 Congratulations! ${fresh.length} withdrawal requests have been approved successfully. Total approved payout amount: $${total.toFixed(2)}.`);
+      ?`🎉 Congratulations, ${customerName}! Your withdrawal was successful and has been approved.\n\nPackage: ${fresh[0].packageName||'NOVA+'}\nRequest type: ${fresh[0].type||'Withdrawal'}\nRequested amount: $${Number(fresh[0].requested||0).toFixed(2)}\nDeduction: $${Number(fresh[0].deduction||0).toFixed(2)}\nApproved payout amount: $${Number(fresh[0].net||0).toFixed(2)}\nApproval date: ${new Date(fresh[0].reviewedAt).toLocaleString()}`
+      :`🎉 Congratulations, ${customerName}! ${fresh.length} withdrawal requests have been approved successfully. Total approved payout amount: $${total.toFixed(2)}.`);
   }
   window.NOVA_SYNC_WITHDRAWALS=syncSharedWithdrawalStatuses;
   setInterval(()=>{syncSharedWithdrawalStatuses(false);},5000);
@@ -3542,7 +3544,8 @@ window.updateWithdrawalHistory=function(a){
     const d=document.createElement('div');d.className='admin-row';
     const safe=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
     const snap=r.approvalSnapshot||{};const legacyAdminSnapshot=r.adminSelectedRate===true&&Number.isFinite(Number(r.adminGross))&&Number.isFinite(Number(r.adminNet))?{rate:Number(r.adminGross)>0?(Number(r.adminGross)-Number(r.adminNet))/Number(r.adminGross):0,deduction:Number(r.adminGross)-Number(r.adminNet),net:Number(r.adminNet)}:{};const approvedRate=Number(snap.rate??r.approvedRate??legacyAdminSnapshot.rate??r.rate??0),approvedDeduction=Number(snap.deduction??r.approvedDeduction??legacyAdminSnapshot.deduction??r.deduction??0),approvedNet=Number(snap.net??r.approvedNet??legacyAdminSnapshot.net??r.net??r.requested??0);
-    d.innerHTML=`<div>${r.testWithdrawal?'<b style="color:#b7791f">TEST ACCOUNT — TEST WITHDRAWAL</b><br>':''}<b>${money(r.requested)} — ${safe(status.toUpperCase())}</b><br><small>Request type: ${safe(r.type||'withdrawal')}<br>${status==='approved'?`Approved net: ${money(approvedNet)} | Admin deduction: ${money(approvedDeduction)} (${Math.round(approvedRate*100)}%)<br>`:`Estimated net: ${money(r.net)} | Estimated deduction: ${money(r.deduction)} (${Math.round(Number(r.rate||0)*100)}%)<br>`}Destination network and wallet are hidden for account privacy.<br>Request ID: ${safe(r.id)}<br>Requested: ${safe(new Date(r.createdAt).toLocaleString())}${timer?`<br><b>${safe(timer)}</b>`:''}${r.reviewedAt?`<br>Admin reviewed: ${safe(new Date(r.reviewedAt).toLocaleString())}`:''}${r.paidAt?`<br>Paid: ${safe(new Date(r.paidAt).toLocaleString())}`:''}${r.rejectionReason?'<br>Reason: '+safe(r.rejectionReason):''}</small></div>`;
+    const customerUsername=String(r.username||a?.username||currentUser()?.username||'Customer').trim();
+    d.innerHTML=`<div>${r.testWithdrawal?'<b style="color:#b7791f">Dear ${safe(customerUsername)} — Withdrawal</b><br>':''}<b>${money(r.requested)} — ${safe(status.toUpperCase())}</b><br><small>Request type: ${safe(r.type||'withdrawal')}<br>${status==='approved'?`Approved net: ${money(approvedNet)} | Admin deduction: ${money(approvedDeduction)} (${Math.round(approvedRate*100)}%)<br>`:`Estimated net: ${money(r.net)} | Estimated deduction: ${money(r.deduction)} (${Math.round(Number(r.rate||0)*100)}%)<br>`}Destination network and wallet are hidden for account privacy.<br>Request ID: ${safe(r.id)}<br>Requested: ${safe(new Date(r.createdAt).toLocaleString())}${timer?`<br><b>${safe(timer)}</b>`:''}${r.reviewedAt?`<br>Admin reviewed: ${safe(new Date(r.reviewedAt).toLocaleString())}`:''}${r.paidAt?`<br>Paid: ${safe(new Date(r.paidAt).toLocaleString())}`:''}${r.rejectionReason?'<br>Reason: '+safe(r.rejectionReason):''}</small></div>`;
     box.appendChild(d);
   });
 };
